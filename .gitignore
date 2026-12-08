@@ -1,0 +1,4 @@
+deb-stage/
+android/build/
+__pycache__/
+*.idsig

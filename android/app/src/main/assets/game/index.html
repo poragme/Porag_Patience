@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Porag Patience</title>
+<style>
+  html, body { margin:0; padding:0; background:#0a0d1c; height:100%; overflow:hidden;
+    font-family:sans-serif; -webkit-user-select:none; user-select:none; touch-action:none; }
+  #wrap { position:fixed; inset:0; display:flex; align-items:center; justify-content:center; }
+  canvas { display:block; background:#10142a; }
+  .tbtn { position:fixed; bottom:18px; width:76px; height:76px; border-radius:50%;
+    background:rgba(44,56,96,.55); border:2px solid rgba(150,170,220,.7); color:#eef2fa;
+    font-size:30px; display:none; align-items:center; justify-content:center; z-index:5;
+    touch-action:none; }
+  .tbtn:active { background:rgba(11,122,85,.75); }
+  #btnLeft { left:18px; }
+  #btnRight { left:112px; }
+  #btnJump { right:18px; width:88px; height:88px; font-size:34px; }
+  #btnPause { position:fixed; top:12px; right:12px; width:48px; height:48px; border-radius:12px;
+    font-size:22px; bottom:auto; }
+  @media (pointer:coarse) { .tbtn { display:flex; } }
+</style>
+</head>
+<body>
+<div id="wrap"><canvas id="game" width="1280" height="720"></canvas></div>
+<div class="tbtn" id="btnLeft">&#9664;</div>
+<div class="tbtn" id="btnRight">&#9654;</div>
+<div class="tbtn" id="btnJump">&#9650;</div>
+<div class="tbtn" id="btnPause">&#10073;&#10073;</div>
+<script src="levels.js"></script>
+<script src="game.js"></script>
+<script>
+  var canvas = document.getElementById('game');
+  function fit() {
+    var w = window.innerWidth, h = window.innerHeight;
+    var scale = Math.min(w / 1280, h / 720);
+    canvas.style.width = (1280 * scale) + 'px';
+    canvas.style.height = (720 * scale) + 'px';
+  }
+  window.addEventListener('resize', fit);
+  fit();
+  function bindBtn(id, name) {
+    var el = document.getElementById(id);
+    var on = function (e) { e.preventDefault(); window.PoragTouch.set(name, true); };
+    var off = function (e) { e.preventDefault(); window.PoragTouch.set(name, false); };
+    el.addEventListener('touchstart', on, { passive: false });
+    el.addEventListener('touchend', off, { passive: false });
+    el.addEventListener('touchcancel', off, { passive: false });
+    el.addEventListener('mousedown', on);
+    el.addEventListener('mouseup', off);
+    el.addEventListener('mouseleave', off);
+  }
+  bindBtn('btnLeft', 'left');
+  bindBtn('btnRight', 'right');
+  bindBtn('btnJump', 'jump');
+  document.getElementById('btnPause').addEventListener('touchstart', function (e) {
+    e.preventDefault(); window.PoragTouch.pause();
+  }, { passive: false });
+  // menu taps on touch screens
+  canvas.addEventListener('touchstart', function (e) {
+    var t = e.changedTouches[0];
+    var p = window.PoragTouch.toCanvas(t.clientX, t.clientY);
+    window.PoragTouch.tap(p[0], p[1]);
+  }, { passive: true });
+</script>
+</body>
+</html>
