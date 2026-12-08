@@ -7,6 +7,32 @@ const MAX_FALL = 980, COYOTE_TIME = 0.09, JUMP_BUFFER = 0.12;
 const canvas = document.getElementById("game");
 const ctx = canvas.getContext("2d");
 
+/* ---- full-screen view: the canvas IS the window; the 1280x720 world is
+   letterboxed into it with one transform that drawing AND input share.
+   (v1.0 sized the canvas by CSS instead, which broke on real phones.) ---- */
+const VIEW = { scale: 1, ox: 0, oy: 0 };
+function resize() {
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const iw = Math.max(320, Math.round(window.innerWidth || 1280));
+  const ih = Math.max(240, Math.round(window.innerHeight || 720));
+  canvas.width = Math.round(iw * dpr);
+  canvas.height = Math.round(ih * dpr);
+  VIEW.scale = Math.min(canvas.width / VIEW_W, canvas.height / VIEW_H);
+  VIEW.ox = (canvas.width - VIEW_W * VIEW.scale) / 2;
+  VIEW.oy = (canvas.height - VIEW_H * VIEW.scale) / 2;
+}
+window.addEventListener("resize", resize);
+resize();
+window.addEventListener("error", function (e) {
+  try {
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.fillStyle = "#e24040"; ctx.fillRect(0, 0, canvas.width, 46);
+    ctx.fillStyle = "#ffffff"; ctx.font = "bold 20px sans-serif";
+    ctx.textAlign = "left"; ctx.textBaseline = "top";
+    ctx.fillText("Error: " + (e.message || "unknown"), 10, 12);
+  } catch (_) { }
+});
+
 const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
 const overlap = (a, b) => a[0] < b[0] + b[2] && a[0] + a[2] > b[0] && a[1] < b[1] + b[3] && a[1] + a[3] > b[1];
 
@@ -550,6 +576,11 @@ function drawWin() {
 }
 function draw(now) {
   G.buttons = [];
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.fillStyle = "#0a0d1c"; ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.translate(VIEW.ox, VIEW.oy); ctx.scale(VIEW.scale, VIEW.scale);
+  ctx.save();
+  ctx.beginPath(); ctx.rect(0, 0, VIEW_W, VIEW_H); ctx.clip();
   if (G.state === "title") drawTitle(now);
   else if (G.state === "levels") drawLevels();
   else if (G.state === "howto") drawHowto();
@@ -558,6 +589,7 @@ function draw(now) {
     if (G.state === "pause") drawPause();
     else if (G.state === "complete") drawComplete();
   } else if (G.state === "win") drawWin();
+  ctx.restore();
 }
 
 /* ---------------- actions & input ---------------- */
@@ -574,10 +606,13 @@ function doAction(action) {
   else if (action.startsWith("level:")) { G.deathsTotal = 0; G.timeTotal = 0; startLevel(parseInt(action.split(":")[1], 10)); }
 }
 const mouse = { x: -1, y: -1 };
-function canvasPos(evt) {
+function clientToGame(clientX, clientY) {
   const r = canvas.getBoundingClientRect();
-  return [(evt.clientX - r.left) * VIEW_W / r.width, (evt.clientY - r.top) * VIEW_H / r.height];
+  const px = (clientX - r.left) * canvas.width / r.width;
+  const py = (clientY - r.top) * canvas.height / r.height;
+  return [(px - VIEW.ox) / VIEW.scale, (py - VIEW.oy) / VIEW.scale];
 }
+function canvasPos(evt) { return clientToGame(evt.clientX, evt.clientY); }
 canvas.addEventListener("mousemove", e => { const [x, y] = canvasPos(e); mouse.x = x; mouse.y = y; });
 canvas.addEventListener("mousedown", e => {
   const [x, y] = canvasPos(e);
@@ -610,10 +645,7 @@ window.PoragTouch = {
     for (const [bx, by, bw, bh, action] of G.buttons)
       if (x >= bx && x <= bx + bw && y >= by && y <= by + bh) { doAction(action); return; }
   },
-  toCanvas(clientX, clientY) {
-    const r = canvas.getBoundingClientRect();
-    return [(clientX - r.left) * VIEW_W / r.width, (clientY - r.top) * VIEW_H / r.height];
-  }
+  toCanvas(clientX, clientY) { return clientToGame(clientX, clientY); }
 };
 
 /* ---------------- main loop ---------------- */
