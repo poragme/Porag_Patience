@@ -101,6 +101,7 @@ const sandbox = {
 sandbox.window = sandbox; sandbox.globalThis = sandbox;
 let simNow = 0;
 vm.createContext(sandbox);
+if (process.env.SEED_SAVE) sandbox.localStorage.setItem('porag-patience-save', JSON.stringify({ unlocked: 15, best_deaths: null }));
 vm.runInContext(fs.readFileSync(process.argv[2],'utf8'), sandbox, {filename:'levels.js'});
 vm.runInContext(fs.readFileSync(process.argv[3],'utf8'), sandbox, {filename:'game.js'});
 function stepFrames(n){ for(let i=0;i<n;i++){ simNow += 16.7; const cb = rafCb; rafCb = null; if(!cb) throw new Error('rAF chain broken at frame '+i+' (game loop died)'); cb(simNow); } }
@@ -115,5 +116,43 @@ else if (mode === 'play') {
   stepFrames(150); savePNG(process.argv[5].replace('.png','-moved.png'));
   sandbox.PoragTouch.set('jump', true); stepFrames(20); sandbox.PoragTouch.set('jump', false);
   stepFrames(60); savePNG(process.argv[5].replace('.png','-jumped.png'));
+}
+else if (mode === 'trap') {
+  stepFrames(5);
+  let tp = sandbox.PoragTouch.toCanvas(800, 430); sandbox.PoragTouch.tap(tp[0], tp[1]); // LEVELS
+  stepFrames(5);
+  tp = sandbox.PoragTouch.toCanvas(610, 245); sandbox.PoragTouch.tap(tp[0], tp[1]); // level 2 tile
+  stepFrames(10);
+  sandbox.PoragTouch.set('right', true);
+  stepFrames(80); savePNG(process.argv[5].replace('.png','-before.png'));
+  stepFrames(10); savePNG(process.argv[5].replace('.png','-after.png'));
+}
+else if (mode === 'trapseq') {
+  stepFrames(5);
+  let tp = sandbox.PoragTouch.toCanvas(800, 430); sandbox.PoragTouch.tap(tp[0], tp[1]);
+  stepFrames(5);
+  tp = sandbox.PoragTouch.toCanvas(610, 245); sandbox.PoragTouch.tap(tp[0], tp[1]);
+  stepFrames(10);
+  sandbox.PoragTouch.set('right', true);
+  for (let i = 0; i < 14; i++) {
+    stepFrames(16);
+    sandbox.PoragTouch.set('jump', true); stepFrames(3); sandbox.PoragTouch.set('jump', false);
+    stepFrames(9);
+    savePNG(process.argv[5].replace('.png', '-' + String(i).padStart(2, '0') + '.png'));
+  }
+}
+else if (mode === 'trapseq2') {
+  stepFrames(5);
+  let tp = sandbox.PoragTouch.toCanvas(800, 430); sandbox.PoragTouch.tap(tp[0], tp[1]);
+  stepFrames(5);
+  tp = sandbox.PoragTouch.toCanvas(610, 245); sandbox.PoragTouch.tap(tp[0], tp[1]);
+  stepFrames(10);
+  sandbox.PoragTouch.set('right', true);
+  for (let i = 0; i < 30; i++) {
+    stepFrames(7);
+    if (i % 5 === 2) { sandbox.PoragTouch.set('jump', true); }
+    if (i % 5 === 3) { sandbox.PoragTouch.set('jump', false); }
+    savePNG(process.argv[5].replace('.png', '-' + String(i).padStart(2, '0') + '.png'));
+  }
 }
 console.log('harness done:', mode);

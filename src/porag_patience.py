@@ -202,6 +202,9 @@ class Level:
         self.spikes = []             # (tx, ty)
         self.springs = set()
         self.dyn = {}                # (tx,ty) -> DynTile ('~' or 'F')
+        self.hidden_spikes = []      # dicts: tx, ty, state, timer
+        self.fallers = []            # dicts: x, y, ox, oy, vy, state
+        self.trolls = {}             # (tx,ty) -> revealed (bool)
         self.saws = []
         self.enemies = []
         self.movers = []
@@ -252,6 +255,13 @@ class Level:
                     self.movers.append(Mover(tx * TILE, ty * TILE + 10, n, minx, maxx))
                     tx += n
                     continue
+                elif ch == "H":
+                    self.hidden_spikes.append({"tx": tx, "ty": ty, "state": "hidden", "timer": 0.0})
+                elif ch == "V":
+                    self.fallers.append({"x": tx * TILE, "y": ty * TILE, "ox": tx * TILE, "oy": ty * TILE,
+                                         "vy": 0.0, "state": "hang"})
+                elif ch == "I":
+                    self.trolls[(tx, ty)] = False
                 elif ch == "K":
                     self.key_pos = (tx * TILE + 8, ty * TILE + 8)
                 elif ch == "C":
@@ -275,6 +285,8 @@ class Level:
     def tile_solid(self, tx, ty):
         if (tx, ty) in self.solids or (tx, ty) in self.springs:
             return True
+        if self.trolls.get((tx, ty)):
+            return True
         d = self.dyn.get((tx, ty))
         return bool(d and d.solid)
 
@@ -282,6 +294,13 @@ class Level:
         for d in self.dyn.values():
             d.state = "idle"
             d.timer = 0.0
+        for hs in self.hidden_spikes:
+            hs["state"] = "hidden"
+            hs["timer"] = 0.0
+        for f in self.fallers:
+            f["x"], f["y"], f["vy"], f["state"] = f["ox"], f["oy"], 0.0, "hang"
+        for k in self.trolls:
+            self.trolls[k] = False
 
 
 # ---------------------------------------------------------------- player
@@ -507,11 +526,50 @@ class Game:
                     d.timer = 0.0
         p = self.player
         pr = p.rect()
+        # ---- hidden traps ----
+        pcx, pcy = p.x + p.W / 2, p.y + p.H / 2
+        for hs in lv.hidden_spikes:
+            if hs["state"] == "hidden":
+                if (abs(pcx - (hs["tx"] * TILE + 20)) < 60
+                        and p.y + p.H > hs["ty"] * TILE - 46 and p.y < hs["ty"] * TILE + TILE):
+                    hs["state"] = "rising"
+                    hs["timer"] = 0.0
+                    self.sounds.play("spring")
+            elif hs["state"] == "rising":
+                hs["timer"] += dt
+                if hs["timer"] >= 0.1:
+                    hs["state"] = "up"
+        for f in lv.fallers:
+            if f["state"] == "hang":
+                if f["x"] - 4 < pcx < f["x"] + TILE + 4 and p.y > f["y"]:
+                    f["state"] = "fall"
+            elif f["state"] == "fall":
+                f["vy"] = min(f["vy"] + 2500 * dt, 900)
+                f["y"] += f["vy"] * dt
+                below_tx = int((f["x"] + TILE / 2) // TILE)
+                below_ty = int((f["y"] + TILE) // TILE)
+                if lv.tile_solid(below_tx, below_ty):
+                    f["y"] = below_ty * TILE - TILE
+                    f["state"] = "landed"
+                    self.sounds.play("click")
+        for (tx, ty), revealed in list(lv.trolls.items()):
+            if not revealed and abs(pcx - (tx * TILE + 20)) < 88 and abs(pcy - (ty * TILE + 20)) < 88:
+                lv.trolls[(tx, ty)] = True
+                self.sounds.play("spring")
         # spikes (forgiving hitbox: middle band of the tile)
         for (tx, ty) in lv.spikes:
             sr = (tx * TILE + 5, ty * TILE + 18, TILE - 10, TILE - 18)
             if rects_overlap(pr, sr):
                 return self.die()
+        for hs in lv.hidden_spikes:
+            if hs["state"] == "up":
+                sr = (hs["tx"] * TILE + 5, hs["ty"] * TILE + 18, TILE - 10, TILE - 18)
+                if rects_overlap(pr, sr):
+                    return self.die()
+        for f in lv.fallers:
+            if f["state"] != "hang":
+                if rects_overlap(pr, (f["x"] + 3, f["y"] + 2, TILE - 6, TILE - 2)):
+                    return self.die()
         for s in lv.saws:
             if rects_overlap((pr[0] + 3, pr[1] + 3, pr[2] - 6, pr[3] - 6), s.rect()):
                 return self.die()
@@ -678,17 +736,39 @@ class Game:
                 if (tx, ty) in lv.springs:
                     pygame.draw.rect(s, (90, 96, 110), (x + 4, y + TILE - 12, TILE - 8, 12))
                     pygame.draw.rect(s, (240, 180, 40), (x + 2, y + TILE - 18, TILE - 4, 7), border_radius=3)
+                if lv.trolls.get((tx, ty)):
+                    pygame.draw.rect(s, (138, 111, 77), (x, y, TILE, TILE))
+                    pygame.draw.rect(s, (165, 133, 92), (x, y, TILE, 9))
+                    mark = self.font_small.render("!", True, (255, 215, 94))
+                    s.blit(mark, (x + TILE // 2 - mark.get_width() // 2, y + 8))
         # spikes
         for (tx, ty) in lv.spikes:
             x, y = tx * TILE - cam, ty * TILE
             for i in range(3):
                 px = x + i * 13
                 pygame.draw.polygon(s, C_SPIKE, [(px, y + TILE), (px + 6, y + 12), (px + 13, y + TILE)])
+        # hidden spikes (pop up when the player steps close)
+        for hs in lv.hidden_spikes:
+            if hs["state"] == "hidden":
+                continue
+            x, y = hs["tx"] * TILE - cam, hs["ty"] * TILE
+            hh = 28 if hs["state"] == "up" else max(2, int(28 * hs["timer"] / 0.1))
+            for i in range(3):
+                px = x + i * 13
+                pygame.draw.polygon(s, C_SPIKE, [(px, y + TILE), (px + 6, y + TILE - hh), (px + 13, y + TILE)])
         # movers
         for m in lv.movers:
             r = m.rect()
             pygame.draw.rect(s, (70, 160, 200), (r[0] - cam, r[1], r[2], r[3]), border_radius=6)
             pygame.draw.rect(s, (30, 90, 130), (r[0] - cam, r[1], r[2], 5), border_radius=3)
+        # falling spike blocks
+        for f in lv.fallers:
+            x, y = int(f["x"] - cam), int(f["y"])
+            pygame.draw.rect(s, (86, 94, 108), (x, y, TILE, TILE - 10))
+            pygame.draw.rect(s, (60, 66, 78), (x, y, TILE, 6))
+            for i in range(3):
+                px = x + 2 + i * 12
+                pygame.draw.polygon(s, C_SPIKE, [(px, y + TILE - 12), (px + 6, y + TILE), (px + 12, y + TILE - 12)])
         # key
         if lv.key_pos and not lv.key_taken:
             kx, ky = lv.key_pos[0] - cam, lv.key_pos[1] + int(math.sin(time.time() * 3) * 3)
@@ -811,6 +891,7 @@ class Game:
             ("Beware", "Spikes, spinning saws and patrolling spike-bugs are deadly."),
             ("Tricky floors", "Pale tiles crumble — and some floors are fake. Keep moving!"),
             ("Springs", "Yellow pads launch you high into the air."),
+            ("Hidden traps", "Some spikes hide until you step close — and worse. Go slow!"),
             ("Keys", "Some doors are locked. Grab the golden key first."),
             ("Flags", "Touch a flag to set a checkpoint. Dying is free — patience wins."),
         ]

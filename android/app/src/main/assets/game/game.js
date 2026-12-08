@@ -60,6 +60,8 @@ const SFX = {
   death: () => beep(420, 70, 0.32, "sawtooth", 0.12),
   checkpoint: () => jingle([659, 880], 0.09, 0.1),
   key: () => jingle([1175, 1568], 0.08, 0.1),
+  pop: () => beep(160, 640, 0.09, "square", 0.09),
+  thud: () => beep(130, 55, 0.14, "sawtooth", 0.11),
   win: () => jingle([523, 659, 784, 1047], 0.12, 0.14),
   click: () => beep(700, 700, 0.05, "square", 0.07),
 };
@@ -81,6 +83,7 @@ class Level {
     this.w = data.width; this.h = data.height; this.rows = data.rows;
     this.solids = new Set(); this.spikes = []; this.springs = new Set();
     this.dyn = new Map(); this.saws = []; this.enemies = []; this.movers = [];
+    this.hiddenSpikes = []; this.fallers = []; this.trolls = new Map();
     this.checkpoints = []; this.keyPos = null; this.keyTaken = false;
     this.door = null; this.spawn = [80, 80];
     const key = (x, y) => x + "," + y;
@@ -108,7 +111,10 @@ class Level {
           if (maxx < minx) maxx = minx;
           this.movers.push({ x: tx * TILE, y: ty * TILE + 10, w: n * TILE, minx, maxx, dir: 1, speed: 72, dx: 0 });
           tx += n; continue;
-        } else if (ch === "K") this.keyPos = [tx * TILE + 8, ty * TILE + 8];
+        } else if (ch === "H") this.hiddenSpikes.push({ tx, ty, state: "hidden", timer: 0 });
+        else if (ch === "V") this.fallers.push({ x: tx * TILE, y: ty * TILE, ox: tx * TILE, oy: ty * TILE, vy: 0, state: "hang" });
+        else if (ch === "I") this.trolls.set(key(tx, ty), { tx, ty, revealed: false });
+        else if (ch === "K") this.keyPos = [tx * TILE + 8, ty * TILE + 8];
         else if (ch === "C") this.checkpoints.push([tx * TILE, ty * TILE, false]);
         else if (ch === "D") this.door = [tx * TILE, ty * TILE];
         else if (ch === "P") this.spawn = [tx * TILE + 6, ty * TILE + 2];
@@ -123,10 +129,17 @@ class Level {
   tileSolid(tx, ty) {
     const k = tx + "," + ty;
     if (this.solids.has(k) || this.springs.has(k)) return true;
+    const t = this.trolls.get(k);
+    if (t && t.revealed) return true;
     const d = this.dyn.get(k);
     return !!(d && d.state !== "gone");
   }
-  resetDynamics() { this.dyn.forEach(d => { d.state = "idle"; d.timer = 0; }); }
+  resetDynamics() {
+    this.dyn.forEach(d => { d.state = "idle"; d.timer = 0; });
+    for (const hs of this.hiddenSpikes) { hs.state = "hidden"; hs.timer = 0; }
+    for (const f of this.fallers) { f.x = f.ox; f.y = f.oy; f.vy = 0; f.state = "hang"; }
+    this.trolls.forEach(t => { t.revealed = false; });
+  }
 }
 
 /* ---------------- game state ---------------- */
@@ -269,9 +282,44 @@ function updateWorld(dt) {
       if (d.timer >= 2.6) { d.state = "idle"; d.timer = 0; }
     }
   });
+  /* ---- hidden traps ---- */
+  const pcx = P.x + P.w / 2, pcy = P.y + P.h / 2;
+  for (const hs of lv.hiddenSpikes) {
+    if (hs.state === "hidden") {
+      if (Math.abs(pcx - (hs.tx * TILE + 20)) < 60 && P.y + P.h > hs.ty * TILE - 46 && P.y < hs.ty * TILE + TILE) {
+        hs.state = "rising"; hs.timer = 0; SFX.pop();
+      }
+    } else if (hs.state === "rising") {
+      hs.timer += dt;
+      if (hs.timer >= 0.1) hs.state = "up";
+    }
+  }
+  for (const f of lv.fallers) {
+    if (f.state === "hang") {
+      if (pcx > f.x - 4 && pcx < f.x + TILE + 4 && P.y > f.y) f.state = "fall";
+    } else if (f.state === "fall") {
+      f.vy = Math.min(f.vy + 2500 * dt, 900);
+      f.y += f.vy * dt;
+      const belowTx = Math.floor((f.x + TILE / 2) / TILE), belowTy = Math.floor((f.y + TILE) / TILE);
+      if (lv.tileSolid(belowTx, belowTy)) {
+        f.y = belowTy * TILE - TILE; f.state = "landed"; SFX.thud();
+      }
+    }
+  }
+  for (const t of lv.trolls.values()) {
+    if (!t.revealed && Math.abs(pcx - (t.tx * TILE + 20)) < 88 && Math.abs(pcy - (t.ty * TILE + 20)) < 88) {
+      t.revealed = true; SFX.pop();
+    }
+  }
   const pr = [P.x, P.y, P.w, P.h];
   for (const [tx, ty] of lv.spikes) {
     if (overlap(pr, [tx * TILE + 5, ty * TILE + 18, TILE - 10, TILE - 18])) return die();
+  }
+  for (const hs of lv.hiddenSpikes) {
+    if (hs.state === "up" && overlap(pr, [hs.tx * TILE + 5, hs.ty * TILE + 18, TILE - 10, TILE - 18])) return die();
+  }
+  for (const f of lv.fallers) {
+    if (f.state !== "hang" && overlap(pr, [f.x + 3, f.y + 2, TILE - 6, TILE - 2])) return die();
   }
   const prs = [P.x + 3, P.y + 3, P.w - 6, P.h - 6];
   for (const s of lv.saws) if (overlap(prs, [s.x - s.r + 4, s.cy - s.r + 4, (s.r - 4) * 2, (s.r - 4) * 2])) return die();
@@ -391,6 +439,13 @@ function drawWorld(now) {
       ctx.fillStyle = "#5a606e"; ctx.fillRect(x + 4, y + TILE - 12, TILE - 8, 12);
       ctx.fillStyle = "#f0b428"; rr(x + 2, y + TILE - 18, TILE - 4, 7, 3); ctx.fill();
     }
+    const tr = lv.trolls.get(k);
+    if (tr && tr.revealed) {
+      ctx.fillStyle = "#8a6f4d"; ctx.fillRect(x, y, TILE, TILE);
+      ctx.fillStyle = "#a5855c"; ctx.fillRect(x, y, TILE, 9);
+      ctx.fillStyle = "#ffd75e"; ctx.font = "bold 26px sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "top";
+      ctx.fillText("!", x + TILE / 2, y + 10);
+    }
   }
   ctx.fillStyle = "#d8dee8";
   for (const [tx, ty] of lv.spikes) {
@@ -402,9 +457,33 @@ function drawWorld(now) {
       ctx.closePath(); ctx.fill();
     }
   }
+  ctx.fillStyle = "#d8dee8";
+  for (const hs of lv.hiddenSpikes) {
+    if (hs.state === "hidden") continue;
+    const x = hs.tx * TILE - cam, y = hs.ty * TILE;
+    const hh = hs.state === "up" ? 28 : Math.max(2, 28 * hs.timer / 0.1);
+    for (let i = 0; i < 3; i++) {
+      const px = x + i * 13;
+      ctx.beginPath();
+      ctx.moveTo(px, y + TILE); ctx.lineTo(px + 6, y + TILE - hh); ctx.lineTo(px + 13, y + TILE);
+      ctx.closePath(); ctx.fill();
+    }
+  }
   for (const m of lv.movers) {
     ctx.fillStyle = "#46a0c8"; rr(m.x - cam, m.y, m.w, 20, 6); ctx.fill();
     ctx.fillStyle = "#1e5a82"; rr(m.x - cam, m.y, m.w, 5, 3); ctx.fill();
+  }
+  for (const f of lv.fallers) {
+    const x = Math.round(f.x - cam), y = Math.round(f.y);
+    ctx.fillStyle = "#565e6c"; ctx.fillRect(x, y, TILE, TILE - 10);
+    ctx.fillStyle = "#3c424e"; ctx.fillRect(x, y, TILE, 6);
+    ctx.fillStyle = "#d8dee8";
+    for (let i = 0; i < 3; i++) {
+      const px = x + 2 + i * 12;
+      ctx.beginPath();
+      ctx.moveTo(px, y + TILE - 12); ctx.lineTo(px + 6, y + TILE); ctx.lineTo(px + 12, y + TILE - 12);
+      ctx.closePath(); ctx.fill();
+    }
   }
   if (lv.keyPos && !lv.keyTaken) {
     const kx = lv.keyPos[0] - cam, ky = lv.keyPos[1] + Math.round(Math.sin(now * 3) * 3);
@@ -531,6 +610,7 @@ function drawHowto() {
     ["Beware", "Spikes, spinning saws and patrolling spike-bugs are deadly."],
     ["Tricky floors", "Pale tiles crumble — and some floors are fake. Keep moving!"],
     ["Springs", "Yellow pads launch you high into the air."],
+    ["Hidden traps", "Some spikes hide until you step close — and worse. Go slow!"],
     ["Keys", "Some doors are locked. Grab the golden key first."],
     ["Flags", "Touch a flag to set a checkpoint. Dying is free — patience wins."],
   ];
